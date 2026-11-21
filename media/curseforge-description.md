@@ -68,6 +68,7 @@ Your notebook is shared by all your characters: plan your alt's leveling from yo
 
 - **EzDemonTrainer**: what each of your demons has learned, and which grimoire to buy next.
 - **EzAcquaintances**: a contact book for the people you meet. You write who they are.
+- **EzLines**: your own prewritten lines, one search away: type a few letters, press Enter, your character says it.
 - **EzPersistence**: save and restore your macros, bindings, action bars, settings and layouts.
 - **EzSort**: a bag and bank sort button, with slash commands and keybinds.
 
