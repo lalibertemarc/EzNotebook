@@ -1,6 +1,6 @@
 ## Interface: 16001, 11509
 ## Title: EzNotebook
-## Notes: Notes and todo lists in folders, with quest, item and dungeon links. Linked tasks tick themselves.
+## Notes: Notes and todo lists in folders, with quest, item, dungeon and guild member links. Linked tasks tick themselves; you're told when a linked member comes online.
 ## Author: Marc
 ## Version: @project-version@
 ## Category: Miscellaneous
@@ -11,7 +11,9 @@
 
 Data.lua
 Logic.lua
+Roster.lua
 Core.lua
+Members.lua
 Menu.lua
 UI.lua
 Pin.lua

@@ -176,12 +176,13 @@ end
 function ns.AddTask(page, text, daily)
     text = ns.OneLine(text)
     if text == "" then return end
-    local link, goal = ns.ParseTask(text)
-    local item = { id = ns.NewId(db), text = text, link = link, goal = goal, daily = daily or nil }
+    local item = { id = ns.NewId(db), text = text, daily = daily or nil }
+    ns.ReadTask(item)
     page.items = page.items or {}
     page.items[#page.items + 1] = item
     page.edited = time()
-    if link and ns.Met(link, item) then ns.SetDone(page, item, ns.me, true, time()) end
+    if item.link and ns.Met(item.link, item) then ns.SetDone(page, item, ns.me, true, time()) end
+    if item.member and ns.MembersChanged then ns.MembersChanged() end
     return item
 end
 
@@ -373,6 +374,14 @@ local function OwnTooltip(tip, link)
         tip:AddLine(ns.CanWaypoint(f) and "Click: put a pin on your map" or "Click: its coordinates in chat",
             0.7, 0.7, 0.7)
         return true
+    elseif kind == "member" then
+        ns.MemberTooltip(tip, f.name)
+        return true
+    elseif kind == "page" then
+        local p = f.id and db.pages[f.id]
+        tip:AddLine(p and p.title or "A page you deleted", 1, 0.82, 0)
+        if p then tip:AddLine("Click: open it", 0.7, 0.7, 0.7) end
+        return true
     end
 end
 
@@ -403,7 +412,12 @@ function ns.LinkClick(link, text)
         if put and text and put(text) then return end
     end
     local kind, f = ns.ParseLink(link)
-    if kind == "place" and ns.CanWaypoint(f) then
+    if kind == "page" then
+        if f.id and db.pages[f.id] then return ns.Open(f.id) end
+        return ns.Print("That page is gone.")
+    elseif kind == "member" then
+        return ns.Whisper(f.name)
+    elseif kind == "place" and ns.CanWaypoint(f) then
         C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(f.map, f.x, f.y))
         if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
             C_SuperTrack.SetSuperTrackedUserWaypoint(true)
@@ -429,6 +443,14 @@ function ns.LinkClick(link, text)
     refShown = link
 end
 
+-- Our links in chat (the online notices carry the task's links and an [Open]): Blizzard's SetItemRef hands addon
+-- links to EventRegistry "SetItemRef" (Forever and Era alike), so nothing in chat is hooked.
+if EventRegistry and EventRegistry.RegisterCallback then
+    EventRegistry:RegisterCallback("SetItemRef", function(_, link, text)
+        if db and type(link) == "string" and link:find("^addon:EzNotebook:") then ns.LinkClick(link, text) end
+    end, ns)
+end
+
 ---------------------------------------------------------------------------
 -- Slash commands
 ---------------------------------------------------------------------------
@@ -444,6 +466,9 @@ local HELP = {
     "/nb find <words> - search every page",
     "/nb pin - pin the open list to the screen (again: unpin)",
     "/nb notify [on|off] - a chat line when a task ticks itself",
+    "/nb online [on|off] - tell me when a guild member linked in an open task comes online",
+    "/nb sound [on|off] - with a sound",
+    "/nb members - the guild members your open tasks name, and who is online",
     "/nb icon [on|off] - the launcher icon above the chat",
     "/nb minimap [on|off] - the minimap button",
     "/nb drawer [on|off] - the entry in the addon drawer (WoW Forever)",
@@ -480,6 +505,14 @@ local function Slash(msg)
     elseif cmd == "notify" then
         db.notify = OnOff(rest:lower(), db.notify)
         ns.Print("Chat line when a task ticks itself: " .. (db.notify and "on" or "off"))
+    elseif cmd == "online" then
+        db.online = OnOff(rest:lower(), db.online)
+        ns.Print("Telling you when a linked guild member comes online: " .. (db.online and "on" or "off"))
+    elseif cmd == "sound" then
+        db.onlineSound = OnOff(rest:lower(), db.onlineSound)
+        ns.Print("Sound with it: " .. (db.onlineSound and "on" or "off"))
+    elseif cmd == "members" or cmd == "member" then
+        ns.ListMembers()
     elseif cmd == "icon" then
         db.icon = OnOff(rest:lower(), db.icon)
         if ns.UpdateIcon then ns.UpdateIcon() end
@@ -550,6 +583,8 @@ events:SetScript("OnEvent", function(_, event, a, b, _, _, e)
         if db.icon == nil then db.icon = true end
         if db.minimap == nil then db.minimap = true end
         if db.drawer == nil then db.drawer = true end
+        if db.online == nil then db.online = true end
+        if db.onlineSound == nil then db.onlineSound = true end
         ns.me = UnitGUID("player") or UnitName("player")
         ns.myName = UnitName("player")
         if not db.seeded then Seed() end
@@ -561,6 +596,7 @@ events:SetScript("OnEvent", function(_, event, a, b, _, _, e)
         SLASH_EZNOTEBOOKTODO1 = "/todo"
         SlashCmdList.EZNOTEBOOKTODO = ns.TodoSlash
         if ns.Login then ns.Login() end
+        if ns.MembersLogin then ns.MembersLogin() end
         for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "QUEST_TURNED_IN", "ENCOUNTER_END", "BAG_UPDATE_DELAYED",
             "PLAYER_LEVEL_UP", "ZONE_CHANGED_NEW_AREA" }) do
             events:RegisterEvent(ev)

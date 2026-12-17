@@ -7,7 +7,7 @@
 --   pages[id]   = { id, kind = "note"|"list", title, folder, char, charName, order, t, edited,
 --                   text (note), items (list), keep (done one-time tasks stay past the reset),
 --                   each (every character ticks its own) }
---   item        = { id, text, link = { k = "quest"|"item"|"dungeon"|"level", ... }, goal, daily,
+--   item        = { id, text, link = { k = "quest"|"item"|"dungeon"|"level", ... }, goal, member = name, daily,
 --                   done = time|nil, by = { [GUID] = time } (each pages) }
 -- `char` set = only that character sees it (GUID: stable, unlike names); `charName` is for showing.
 local _, ns = ...
@@ -80,6 +80,17 @@ function ns.PlaceLink(zone, sub, map, x, y)
     return ns.AddonLink("place", args, label)
 end
 
+-- A guild member, by the roster's name ("First Surname" in Forever, the first name in Era). Clicking it whispers
+-- them; an open task with one tells you when they come online.
+function ns.MemberLink(name)
+    return ns.AddonLink("member", Enc(name), name)
+end
+
+-- "Open" in a chat notice: opens that page.
+function ns.PageLink(page)
+    return ns.AddonLink("page", tostring(page.id), "Open")
+end
+
 -- A hyperlink's target ("quest:123:20", "addon:EzNotebook:dungeon:36:0") → kind, fields.
 function ns.ParseLink(link)
     if not link then return end
@@ -95,6 +106,12 @@ function ns.ParseLink(link)
         if not map then return end
         return "place", { map = tonumber(map), x = tonumber(x) / 1000, y = tonumber(y) / 1000, zone = Dec(zone),
             sub = sub ~= "" and Dec(sub) or nil }
+    elseif kind == "member" then
+        local name = ns.Trim(Dec(rest))
+        if name == "" then return end
+        return "member", { name = name }
+    elseif kind == "page" then
+        return "page", { id = tonumber(rest:match("^(%d+)")) }
     elseif kind then
         return kind, {}
     end
@@ -146,6 +163,21 @@ function ns.ParseTask(text)
         or lower:match("^ding (%d+)")
     lv = tonumber(lv)
     if lv and lv >= 2 and lv <= 100 then return { k = "level", lv = lv } end
+end
+
+-- The guild member a task names (its first member link), apart from what makes it tick: "Give 20 [Linen Cloth]
+-- to [Bob Stone]" ticks on the cloth and tells you when Bob comes online.
+function ns.TaskMember(text)
+    local target = Find(text or "", "addon:EzNotebook:member:")
+    if not target then return end
+    local _, f = ns.ParseLink(target)
+    return f and f.name
+end
+
+-- Reads a task's text into its link, goal and member (after adding or editing it).
+function ns.ReadTask(item)
+    item.link, item.goal = ns.ParseTask(item.text)
+    item.member = ns.TaskMember(item.text)
 end
 
 ---------------------------------------------------------------------------
@@ -422,4 +454,146 @@ function ns.Tickable(db, me, reset, test)
         end
     end
     return out
+end
+
+---------------------------------------------------------------------------
+-- Guild members in tasks
+---------------------------------------------------------------------------
+-- A name's key: lowercase, single-spaced ("bob stone"; Era's roster names are first names only).
+function ns.Key(name)
+    return (ns.Trim(name):gsub("%s+", " "):lower())
+end
+
+local function FirstOf(key)
+    return key:match("^%S+") or key
+end
+
+-- Open tasks this character sees that name a member: key → { name, tasks = { { page, item } } } (tasks in page
+-- then list order).
+function ns.Watched(db, me, reset)
+    local out = {}
+    for _, page in pairs(db.pages) do
+        if page.kind == "list" and ns.PageShown(db, page, me) then
+            for i, item in ipairs(page.items or {}) do
+                if item.member and not ns.IsDone(page, item, me, reset) then
+                    local key = ns.Key(item.member)
+                    local w = out[key] or { name = item.member, tasks = {} }
+                    out[key] = w
+                    w.tasks[#w.tasks + 1] = { page = page, item = item, i = i }
+                end
+            end
+        end
+    end
+    for _, w in pairs(out) do
+        table.sort(w.tasks, function(a, b)
+            if a.page.id ~= b.page.id then return a.page.id < b.page.id end
+            return a.i < b.i
+        end)
+    end
+    return out
+end
+
+-- One look at who is online. watched = ns.Watched; online = keys online now; prev = keys online at the last
+-- look (nil: the first one); told[key] = when we last told you about them (changed in place: kept while they
+-- stay online, dropped once they're seen offline, but not within `grace` s of telling, since the roster can
+-- lag behind the game's "has come online" line). Returns { key, came } by key: came = they weren't online at
+-- the last look (else they already were: "is online").
+function ns.OnlineNotices(watched, online, prev, told, now, grace)
+    for key, t in pairs(told) do
+        if not online[key] and now - t > (grace or 0) then told[key] = nil end
+    end
+    local out = {}
+    for key in pairs(watched) do
+        if online[key] and not told[key] then
+            told[key] = now
+            out[#out + 1] = { key = key, came = prev ~= nil and not prev[key] }
+        end
+    end
+    table.sort(out, function(a, b) return a.key < b.key end)
+    return out
+end
+
+-- The watched key a name from a chat line means: the same name, else (one of the two has no surname) the only
+-- watched member with that first name.
+function ns.WatchedKey(watched, name)
+    local key = ns.Key(name or "")
+    if key == "" then return end
+    if watched[key] then return key end
+    local first, found = FirstOf(key), nil
+    for k in pairs(watched) do
+        if FirstOf(k) == first and (k == first or key == first) then
+            if found then return end
+            found = k
+        end
+    end
+    return found
+end
+
+-- A typed name against the roster (list of { key, name, … }): the whole name, else the only one with that first
+-- name, else the only one whose name or surname starts with it, else the only one containing it. Returns the
+-- member, or nil and the candidates of the first step that had several (by name, up to ns.MAX_CANDIDATES).
+function ns.FindMember(roster, typed)
+    local key = ns.Key(typed or "")
+    if key == "" then return nil, {} end
+    local steps = { {}, {}, {} }
+    for _, m in ipairs(roster) do
+        local k = m.key or ns.Key(m.name)
+        if k == key then return m end
+        local step
+        if FirstOf(k) == key then
+            step = 1
+        elseif k:sub(1, #key) == key or k:find(" " .. key, 1, true) then
+            step = 2
+        elseif k:find(key, 1, true) then
+            step = 3
+        end
+        if step then table.insert(steps[step], m) end
+    end
+    for _, list in ipairs(steps) do
+        if #list == 1 then return list[1] end
+        if #list > 1 then
+            table.sort(list, function(a, b) return a.name < b.name end)
+            local out = {}
+            for i = 1, math.min(#list, ns.MAX_CANDIDATES or 3) do out[i] = list[i] end
+            return nil, out
+        end
+    end
+    return nil, {}
+end
+
+-- "3d" style text of days offline (the roster's), for a task row.
+function ns.OfflineText(days)
+    days = days or 0
+    if days < 1 then return "offline" end
+    if days < 60 then return ("offline %dd"):format(math.floor(days)) end
+    return ("offline %dmo"):format(math.floor(days / 30))
+end
+
+---------------------------------------------------------------------------
+-- System lines: a GlobalStrings format as a pattern, so any client language works, positional "%1$s" ones too
+-- (same as EzChronicle's/EzRecruit's FormatPattern).
+---------------------------------------------------------------------------
+function ns.FormatPattern(fmt)
+    if type(fmt) ~= "string" then return end
+    local order, auto = {}, 0
+    local p = fmt:gsub("%%(%d?)%$?([sd])", function(i, c)
+        if i ~= "" then
+            order[#order + 1] = tonumber(i)
+        else
+            auto = auto + 1
+            order[#order + 1] = auto
+        end
+        return c == "d" and "\002" or "\001"
+    end)
+    p = p:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("\001", "(.+)"):gsub("\002", "(%%d+)")
+    return { pat = "^" .. p .. "$", order = order }
+end
+
+function ns.MatchFormat(f, msg)
+    if not f or type(msg) ~= "string" then return end
+    local caps = { msg:match(f.pat) }
+    if #caps == 0 then return end
+    local args = {}
+    for i, n in ipairs(f.order) do args[n] = caps[i] end
+    return args
 end

@@ -31,4 +31,9 @@ read_globals = {
     "GetQuestResetTime", "IsQuestFlaggedCompleted", "GetQuestLogIndexByID", "GetItemCount", "GetSpellLink",
     "GetNumQuestLogEntries", "GetQuestLogTitle", "GetQuestLink", "GetRealZoneText", "GetZoneText",
     "GetSubZoneText", "IsInInstance", "GetInstanceInfo", "UnitIsDeadOrGhost", "UnitLevel", "UnitGUID", "UnitName",
+    "UnitExists", "UnitIsPlayer", "strtrim", "ChatFrame_SendTell", "RaidNotice_AddMessage", "RaidWarningFrame",
+    "PlaySound", "SOUNDKIT", "ERR_FRIEND_ONLINE_SS", "EventRegistry",
+    -- Guild roster (Roster.lua)
+    "IsInGuild", "GetGuildInfo", "GetNumGuildMembers", "GetGuildRosterInfo", "GetGuildRosterLastOnline", "C_Club",
+    "C_CreatureInfo", "GetClassInfo", "C_GuildInfo",
 }

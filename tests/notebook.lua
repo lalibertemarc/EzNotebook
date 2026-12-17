@@ -174,6 +174,30 @@ _G.GetInstanceInfo = function()
     return state.zone, "none", 0, "", 0, 0, false, 0
 end
 
+-- Guild: state.guild = { { name, online, level, days } }; whispers, notices and sounds recorded.
+state.guild = {}
+local asksForRoster, whispers, notices, sounds, itemRefs = 0, {}, {}, 0, {}
+_G.strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+_G.IsInGuild = function() return true end
+_G.GetGuildInfo = function() return "Indecent Council", "Member", 3 end
+_G.GetNumGuildMembers = function() return #state.guild end
+_G.GetGuildRosterInfo = function(i)
+    local m = state.guild[i]
+    return m.name:gsub(" ", "-"), "Member", 3, m.level or 20, "Warlock", m.online and "Duskwood" or "Orgrimmar", "",
+        "", m.online, 0, "WARLOCK"
+end
+_G.GetGuildRosterLastOnline = function(i) return 0, 0, state.guild[i].days or 0, 0 end
+_G.C_GuildInfo = { GuildRoster = function() asksForRoster = asksForRoster + 1 end }
+_G.ERR_FRIEND_ONLINE_SS = "|Hplayer:%s|h[%s]|h has come online."
+_G.RaidWarningFrame = {}
+_G.RaidNotice_AddMessage = function(_, text) notices[#notices + 1] = text end
+_G.SOUNDKIT = { TELL_MESSAGE = 3081 }
+_G.PlaySound = function() sounds = sounds + 1 end
+_G.ChatFrameUtil.SendTell = function(name) whispers[#whispers + 1] = name end
+_G.UnitExists = function() return false end
+_G.UnitIsPlayer = function() return false end
+_G.EventRegistry = { RegisterCallback = function(_, name, fn) itemRefs[name] = fn end }
+
 _G.Minimap = Widget("Frame")
 _G.GetMinimapShape = function() return "ROUND" end
 local drawerUpdates = 0
@@ -295,6 +319,69 @@ do
     check(ns.MoveAmong(db, db.pages[8], false, -1) and db.pages[8].order < db.pages[7].order, "move up")
     check(ns.DeleteFolder(db, 1) == 3 and db.folders[2].parent == nil and db.pages[7].folder == nil,
         "deleting a folder moves its things up")
+end
+
+-- Guild members
+do
+    local bob = ns.MemberLink("Bob Stone")
+    local kind, f = ns.ParseLink(bob:match("|H(.-)|h"))
+    check(kind == "member" and f.name == "Bob Stone", "member link round trip")
+    local item = { text = "Give 20 " .. ITEM .. " to " .. bob }
+    ns.ReadTask(item)
+    check(item.link.k == "item" and item.goal == 20 and item.member == "Bob Stone", "member next to an item")
+    item = { text = "Ask " .. bob .. " about the raid" }
+    ns.ReadTask(item)
+    check(item.link == nil and item.member == "Bob Stone", "a member alone doesn't make a task tick")
+    check(ns.Plain(item.text) == "Ask [Bob Stone] about the raid", "member link reads as its name")
+    _, f = ns.ParseLink(ns.PageLink({ id = 12 }):match("|H(.-)|h"))
+    check(f.id == 12, "page link")
+
+    local db = { folders = {}, pages = {
+        [1] = { id = 1, kind = "list", items = { { text = "a", member = "Bob Stone" }, { text = "b", member = "Cara",
+            done = 5 }, { text = "c", member = "bob  stone" } } },
+        [2] = { id = 2, kind = "list", char = "B", items = { { text = "d", member = "Dan" } } },
+        [3] = { id = 3, kind = "note", text = "", items = nil },
+    } }
+    local w = ns.Watched(db, "A", 0)
+    check(w["bob stone"] and #w["bob stone"].tasks == 2 and not w.cara and not w.dan,
+        "watched: open tasks of my pages, one entry per member")
+
+    local told, out = {}, nil
+    out = ns.OnlineNotices(w, { ["bob stone"] = true }, nil, told, 100, 90)
+    check(#out == 1 and out[1].key == "bob stone" and out[1].came == false, "first look: is online")
+    out = ns.OnlineNotices(w, { ["bob stone"] = true }, { ["bob stone"] = true }, told, 110, 90)
+    check(#out == 0, "told once")
+    out = ns.OnlineNotices(w, {}, { ["bob stone"] = true }, told, 150, 90)
+    check(told["bob stone"] == 100, "a lagging roster within the grace keeps them told")
+    out = ns.OnlineNotices(w, {}, {}, told, 300, 90)
+    check(told["bob stone"] == nil, "seen offline: forgotten")
+    out = ns.OnlineNotices(w, { ["bob stone"] = true }, {}, told, 400, 90)
+    check(#out == 1 and out[1].came == true, "back online: has come online")
+
+    w = { ["bob stone"] = {}, ["bob smith"] = {}, ["cara vale"] = {} }
+    check(ns.WatchedKey(w, "Cara") == "cara vale", "first name alone, only one")
+    check(ns.WatchedKey(w, "Bob") == nil, "first name shared: nobody")
+    check(ns.WatchedKey(w, "Bob Stone") == "bob stone", "whole name")
+    check(ns.WatchedKey(w, "Cara Stone") == nil, "same first name, other surname: not her")
+    check(ns.WatchedKey({ cara = {} }, "Cara Vale") == "cara", "watched without a surname (Era)")
+
+    local roster = { { name = "Bob Stone", key = "bob stone" }, { name = "Bob Smith", key = "bob smith" },
+        { name = "Cara Vale", key = "cara vale" }, { name = "Dorn Ashvale", key = "dorn ashvale" } }
+    check(ns.FindMember(roster, "cara").name == "Cara Vale", "find: first name")
+    local m, several = ns.FindMember(roster, "bob")
+    check(m == nil and #several == 2 and several[1].name == "Bob Smith", "find: two Bobs offered")
+    check(ns.FindMember(roster, "bob st").name == "Bob Stone", "find: start of the name")
+    check(ns.FindMember(roster, "ash").name == "Dorn Ashvale", "find: start of the surname")
+    check(ns.FindMember(roster, "  BOB   STONE ").name == "Bob Stone", "find: case and spaces")
+    m, several = ns.FindMember(roster, "zed")
+    check(m == nil and #several == 0, "find: nobody")
+
+    local fmt = ns.FormatPattern(_G.ERR_FRIEND_ONLINE_SS)
+    local args = ns.MatchFormat(fmt, _G.ERR_FRIEND_ONLINE_SS:format("Bob-Stone", "Bob Stone"))
+    check(args and args[1] == "Bob-Stone" and args[2] == "Bob Stone", "online line read")
+    check(ns.MatchFormat(fmt, "Bob Stone has gone offline.") == nil, "other lines aren't")
+    check(ns.OfflineText(0.5) == "offline" and ns.OfflineText(3.2) == "offline 3d" and ns.OfflineText(90) ==
+        "offline 3mo", "offline text")
 end
 
 ---------------------------------------------------------------------------
@@ -556,6 +643,115 @@ mm.scripts.OnClick(mm, "RightButton")
 check(win:IsShown() and addBox:HasFocus(), "minimap right-click: add a task")
 SlashCmdList.EZNOTEBOOK("help")
 SlashCmdList.EZNOTEBOOK("reset")
+
+-- Guild members: a task naming Bob tells you when he comes online.
+---------------------------------------------------------------------------
+local function rosterUpdate()
+    fire("GUILD_ROSTER_UPDATE")
+    runTimers(1)
+end
+local function printedSince(n, text)
+    for i = n + 1, #printed do
+        if printed[i]:find(text, 1, true) then return true end
+    end
+    return false
+end
+state.guild = { { name = "Bob Stone", online = false, days = 3 }, { name = "Cara Vale", online = false },
+    { name = "Dorn Ashvale", online = true } }
+runTimers()
+check(asksForRoster >= 1, "roster asked after login")
+rosterUpdate()
+local guild = ns.NewPage("list", "Guild")
+local p0 = #printed
+local bobTask = ns.AddTask(guild, "Ask " .. ns.MemberLink("Bob Stone") .. " about the raid")
+local caraTask = ns.AddTask(guild, "Trade " .. ns.MemberLink("Cara Vale") .. " the bracers")
+local dornTask = ns.AddTask(guild, "Thank " .. ns.MemberLink("Dorn Ashvale"))
+check(bobTask.member == "Bob Stone" and ns.MemberState("Bob Stone"):find("offline 3d"), "offline state on the row")
+rosterUpdate()
+check(not printedSince(p0, "Dorn"), "already online when linked: no news")
+state.guild[1].online = true
+local n0 = #notices
+rosterUpdate()
+check(printedSince(p0, "has come online") and printedSince(p0, "about the raid") and printedSince(p0, "[Open]"),
+    "Bob comes online: told, with the task and an Open link")
+check(#notices == n0 + 1 and notices[#notices] == "Bob Stone has come online" and sounds >= 1, "on screen and a sound")
+p0 = #printed
+rosterUpdate()
+check(not printedSince(p0, "Bob"), "told once")
+check(ns.MemberState("Bob Stone"):find("online"), "online on the row")
+ns.SelectPage(guild.id)
+ns.RedrawWindow()
+
+-- The game's "has come online" line is sooner than the roster.
+p0 = #printed
+fire("CHAT_MSG_SYSTEM", _G.ERR_FRIEND_ONLINE_SS:format("Cara-Vale", "Cara"))
+check(printedSince(p0, "Cara Vale") and printedSince(p0, "the bracers"), "online line tells at once")
+p0 = #printed
+rosterUpdate() -- still offline in the roster: within the grace
+state.guild[2].online = true
+rosterUpdate()
+check(not printedSince(p0, "Cara"), "no second notice when the roster catches up")
+fire("CHAT_MSG_SYSTEM", "Someone has gone offline.")
+
+-- Done tasks and the switch.
+ns.SetDone(guild, dornTask, ns.me, true, time())
+state.guild[1].online = false
+state.guild[3].online = false
+now = now + 200
+rosterUpdate()
+state.guild[1].online = true
+state.guild[3].online = true
+p0 = #printed
+rosterUpdate()
+check(printedSince(p0, "Bob Stone") and not printedSince(p0, "Dorn"), "back online again: told; done task: not")
+SlashCmdList.EZNOTEBOOK("online off")
+state.guild[1].online = false
+now = now + 200
+rosterUpdate()
+state.guild[1].online = true
+p0 = #printed
+rosterUpdate()
+check(db.online == false and not printedSince(p0, "Bob"), "/nb online off: quiet")
+SlashCmdList.EZNOTEBOOK("online on")
+SlashCmdList.EZNOTEBOOK("members")
+check(lastPrint():find("open task") or printed[#printed - 1]:find("open task"), "/nb members lists them")
+
+-- The Member button: type a name.
+local memberButton
+for _, f in ipairs(created) do
+    if f.kind == "Button" and f.text and f.text.text == "Member" and f.scripts.OnClick then memberButton = f end
+end
+check(memberButton ~= nil, "Member button")
+addBox:SetText("")
+memberButton.scripts.OnClick(memberButton, "LeftButton")
+check(menus[#menus][1].text == "Guild member", "member picker opens")
+local onlineEntry = false
+for _, e in ipairs(menus[#menus]) do
+    if e.text and e.text:find("Bob Stone", 1, true) then onlineEntry = true end
+end
+check(onlineEntry, "online members listed")
+pick(menus[#menus], "Type a name")
+check(asks[#asks].onOk("zed") == "No one by that name in your guild.", "unknown name refused")
+check(asks[#asks].onOk("cara") == nil and ns.TaskMember(addBox:GetText()) == "Cara Vale", "typed first name links her")
+addBox:SetText("")
+addBox:ClearFocus()
+
+-- Clicking: the name whispers, Open (in chat) opens the page.
+ns.LinkClick(ns.MemberLink("Bob Stone"):match("|H(.-)|h"), "[Bob Stone]")
+check(#whispers == 0 and lastPrint():find("|Hplayer:Bob Stone|h[Bob Stone]|h", 1, true),
+    "member link prints a player link, never SendTell")
+local boxed
+_G.EzAcquaintancesDB = { whisperWith = "ooc" }
+_G.EzOOCAPI = { Whisper = function(n) boxed = n end }
+ns.LinkClick(ns.MemberLink("Bob Stone"):match("|H(.-)|h"), "[Bob Stone]")
+check(boxed == "Bob Stone" and #whispers == 0, "EzAcquaintances' box pick is used")
+_G.EzAcquaintancesDB, _G.EzOOCAPI = nil, nil
+win:Hide()
+itemRefs.SetItemRef(nil, ns.PageLink(guild):match("|H(.-)|h"), "[Open]")
+check(win:IsShown() and ns.char.sel == guild.id, "Open in chat opens the page")
+ns.LinkEnter(win, ns.MemberLink("Bob Stone"):match("|H(.-)|h"))
+fire("PLAYER_LOGOUT")
+check(ns.char.toldAt == now, "told kept for a reload")
 
 print(("%d checks, %d failed"):format(checks, failed))
 if failed > 0 then os.exit(1) end

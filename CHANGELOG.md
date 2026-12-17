@@ -1,5 +1,13 @@
 # EzNotebook
 
+## v1.1.0
+
+- **Guild members in your lists.** The new Member button by the task box links a guild member: your target, someone online, or any name you type (a first name is enough when only one member has it). "Ask [Bob Stone] about the raid" now tells you when Bob comes online, in chat with an Open link to the list, on screen and with a sound. Members already online when you log in are told too.
+- The task shows whether they're online or how long they've been away, and hovering the name shows their level, class and zone.
+- Click a member's name to whisper them: their name comes up in chat as a link, click it to start the whisper (or, if EzAcquaintances whispers through EzAccent, EzOOC or EzTongues for you, that box opens). A task can name a member next to a quest or an item: "Give 20 [Linen Cloth] to [Bob Stone]" still ticks itself on the cloth.
+- `/nb members` lists the members your open tasks name and who is online. Notices can be switched off in the Options menu or with `/nb online off`, the sound with `/nb sound off`.
+- Notes have the Member button too.
+
 ## v1.0.0
 
 First release: a notebook for your adventures, where the todo list ticks itself.

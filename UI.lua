@@ -258,6 +258,13 @@ local function OptionsMenu()
         { text = "Chat line when a task ticks itself", checked = db.notify == true, func = function()
             db.notify = not db.notify
         end },
+        { text = "Tell me when a linked guild member comes online", checked = db.online == true,
+            tip = "For open tasks that name a guild member (the Member button by the task box).", func = function()
+                db.online = not db.online
+            end },
+        { text = "...with a sound", checked = db.onlineSound == true, disabled = not db.online, func = function()
+            db.onlineSound = not db.onlineSound
+        end },
         { text = "Launcher icon above the chat", checked = db.icon == true, func = function()
             db.icon = not db.icon
             if ns.UpdateIcon then ns.UpdateIcon() end
@@ -315,6 +322,58 @@ local function DungeonPicker(put)
         local label = d.name .. (d.raid and " |cff999999(raid)|r" or "")
         if #ns.Bosses(d.id) > 0 then label = label .. " |cff999999...|r" end
         entries[#entries + 1] = { text = label, func = function() BossPicker(d, put) end }
+    end
+    ns.Menu(entries)
+end
+
+-- A guild member: your target, a typed name (first name alone is enough when it's the only one), or someone
+-- online now. The roster is read for it (Members.lua).
+local function TypeMember(put)
+    ns.Ask("Guild member's name", "", function(text)
+        if ns.Trim(text) == "" then return "Type a name." end
+        local m, several = ns.FindMember(ns.RosterList() or {}, text)
+        if m then
+            put(ns.MemberLink(m.name))
+            return
+        end
+        if #several > 0 then
+            local names = {}
+            for i, c in ipairs(several) do names[i] = c.name end
+            return "Which one? " .. table.concat(names, ", ")
+        end
+        return "No one by that name in your guild."
+    end, ns.MAX_NAME)
+end
+
+local function MemberPicker(put)
+    if not ns.GuildName() then return ns.Print("You aren't in a guild.") end
+    ns.AskRoster(true)
+    local list = ns.RosterList()
+    local entries = { { text = "Guild member", title = true } }
+    local t = ns.TargetMember()
+    if t then
+        entries[#entries + 1] = { text = "Your target: " .. t.name, func = function() put(ns.MemberLink(t.name)) end }
+    end
+    entries[#entries + 1] = { text = "Type a name...", tip = "Anyone in your guild, online or not.",
+        func = function() TypeMember(put) end }
+    if not list then
+        entries[#entries + 1] = { text = "The roster hasn't come in yet: try again in a moment", disabled = true }
+        return ns.Menu(entries)
+    end
+    local on = {}
+    for _, m in ipairs(list) do
+        if m.online and m.key ~= ns.myKey then on[#on + 1] = m end
+    end
+    table.sort(on, function(a, b) return a.name < b.name end)
+    if #on > 0 then entries[#entries + 1] = { text = "Online now", title = true } end
+    for i = 1, math.min(#on, ns.PICK_ONLINE) do
+        local m = on[i]
+        entries[#entries + 1] = { text = m.level and ("%s |cff999999%d|r"):format(m.name, m.level) or m.name,
+            func = function() put(ns.MemberLink(m.name)) end }
+    end
+    if #on > ns.PICK_ONLINE then
+        entries[#entries + 1] = { text = ("...and %d more: type the name"):format(#on - ns.PICK_ONLINE),
+            disabled = true }
     end
     ns.Menu(entries)
 end
@@ -516,7 +575,8 @@ local function TaskMenu(p, index)
                 text = ns.OneLine(text)
                 if text == "" then return "Type something, or use Remove." end
                 item.text = text
-                item.link, item.goal = ns.ParseTask(text)
+                ns.ReadTask(item)
+                if item.member then ns.MembersChanged() end
                 ns.Refresh()
             end, ns.MAX_TASK)
         end },
@@ -629,6 +689,8 @@ local function DrawList(p)
                 local extra = {}
                 local prog = not done and ns.Progress(item)
                 if prog then extra[#extra + 1] = prog end
+                local state = not done and item.member and ns.MemberState(item.member)
+                if state then extra[#extra + 1] = state end
                 if item.daily then extra[#extra + 1] = "|cff7fd0ffdaily|r" end
                 r.extra:SetText(table.concat(extra, "  "))
             end
@@ -739,11 +801,15 @@ local function BuildNote()
     local here = ns.Button(noteBar, "Mark spot", 70)
     here:SetPoint("LEFT", dungeon, "RIGHT", 4, 0)
     here:SetScript("OnClick", function() Here(Put) end)
+    local member = ns.Button(noteBar, "Member", 60)
+    member:SetPoint("LEFT", here, "RIGHT", 4, 0)
+    member:SetScript("OnClick", function() MemberPicker(Put) end)
+    ns.Tip(member, "Link a guild member", "Click the name later to whisper them.")
     ns.Tip(here, "Mark this spot",
         "Saves where you stand as a link. Click the link later to put a pin on your map and find your way back "
         .. "(Classic Era: its coordinates in chat).")
     local hint = ns.Text(noteBar)
-    hint:SetPoint("LEFT", here, "RIGHT", 10, 0)
+    hint:SetPoint("LEFT", member, "RIGHT", 10, 0)
     hint:SetPoint("RIGHT")
     hint:SetJustifyH("LEFT")
     hint:SetWordWrap(false)
@@ -900,9 +966,15 @@ local function BuildList()
     quest:SetPoint("RIGHT", dungeon, "LEFT", -4, 0)
     quest:SetScript("OnClick", function() QuestPicker(Put) end)
     ns.Tip(quest, "Link a quest from your log", "Ticks when you turn it in.")
+    local member = ns.Button(listPane, "Member", 58)
+    member:SetPoint("RIGHT", quest, "LEFT", -4, 0)
+    member:SetScript("OnClick", function() MemberPicker(Put) end)
+    ns.Tip(member, "Link a guild member",
+        "While the task is open you're told when they come online, and the task shows whether they're on. "
+        .. "Click their name to whisper them.")
     addDaily = CreateFrame("CheckButton", nil, listPane, "UICheckButtonTemplate")
     addDaily:SetSize(22, 22)
-    addDaily:SetPoint("RIGHT", quest, "LEFT", -48, 0)
+    addDaily:SetPoint("RIGHT", member, "LEFT", -48, 0)
     local dl = ns.Text(addDaily)
     dl:SetPoint("LEFT", addDaily, "RIGHT", 0, 1)
     dl:SetText("Daily")

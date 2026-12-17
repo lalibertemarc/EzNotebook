@@ -12,6 +12,15 @@ ns.MAX_TASK = 250
 ns.MAX_GOAL = 9999
 ns.SEARCH_MIN = 2 -- letters before the search filters
 
+-- Guild members in tasks (Members.lua).
+ns.ASK_GAP = 30 -- s between roster asks while a task names someone (the server answers with GUILD_ROSTER_UPDATE)
+ns.TOLD_GRACE = 90 -- s after telling you about someone before a lagging roster can count them offline
+ns.RELOAD_KEEP = 600 -- s: who you were told about survives a /reload or a quick relog
+ns.NOTICE_TASKS = 3 -- tasks listed in one online notice
+ns.PICK_ONLINE = 25 -- online members listed in the Member picker
+ns.MAX_CANDIDATES = 3 -- names offered when a typed name fits several
+ns.MAX_NAME = 40
+
 -- Dungeons and raids for the Dungeon picker. id = GetInstanceInfo()'s 8th return (Map.db2 ID), as
 -- DeadButDelicious' ns.VENUES. Names are only shown until you enter the place: then the client's own name
 -- (EzNotebookDB.instances) wins. `forever` = only in WoW Forever.
@@ -71,6 +80,8 @@ ns.LINK_COLORS = {
     quest = "ffff00", -- Era has no quest links; ours look like Blizzard's
     dungeon = "ff9d5c",
     place = "7fd0ff",
+    member = "40ff40", -- guild chat green
+    page = "e8c87a",
 }
 
 -- First run: a daily list and a short how-to note.
@@ -90,6 +101,9 @@ ns.WELCOME = table.concat({
     "- a dungeon: when you leave it with a boss down, or when you kill the boss you picked",
     "- an item with a number (\"20 [Linen Cloth]\"): when your bags and bank hold that many",
     "- \"Reach level 30\": when you get there",
+    "",
+    "The Member button links a guild member. While a task with them is open, you're told when they come "
+        .. "online, and the task shows whether they're on. Click their name to whisper them.",
     "",
     "Right-click a task to make it daily: it unchecks itself at the daily reset. Done one-time tasks clear "
         .. "away at the reset unless the list keeps them.",
